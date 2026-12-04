@@ -35,6 +35,7 @@ builder.Services.AddHealthChecks().AddDefaultAzureBlobStorage()
   "MaxLargePoolFreeBytes": 10000000,
 },
 ```
+The stream manager is used for `GetBlobContentsAsync` in the default `Buffered` mode. For large files it keeps only a small part of the buffers for reuse, so consider `BlobContentMode.Streaming` or `GetBlobUrlAsync` for large downloads (see below).
 
 #### Example to inject the service
 ```csharp
@@ -49,7 +50,8 @@ Here are some examples how to use the IAzureBlobStorageService in your project.
 ### Upload blob
 ```csharp
 //Upload a file to the specified container or the default container if not specified and to root if no folder name is specified.
-Task UploadBlobAsync(string blobName, string contentType, Stream content, string containerName = null, string folderName = null);
+//Optional blob index tags can be set with tags.
+Task UploadBlobAsync(string blobName, string contentType, Stream content, string containerName = null, string folderName = null, IDictionary<string, string> tags = null);
 ```
 
 Example:
@@ -89,8 +91,12 @@ foreach (var f in files)
 
 ### Get blob
 ```csharp
-//Get the blob content. If no container name is specifeid the default container is used.
-Task<BlobContract> GetBlobContentsAsync(string blobName, string containerName = null);
+//Get the blob content. If no container name is specified the default container is used.
+//ignoreNonExistentContainer skips the existence checks of container and blob.
+Task<BlobContract> GetBlobContentsAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false);
+
+//Same with additional options. null options (or default values) behave exactly like the overload above.
+Task<BlobContract> GetBlobContentsAsync(string blobName, BlobContentOptions options, string containerName = null, bool ignoreNonExistentContainer = false, CancellationToken cancellationToken = default);
 
 public class BlobContract : BlobInfoContract
 {
@@ -98,13 +104,64 @@ public class BlobContract : BlobInfoContract
 }
 ```
 
+`BlobContentOptions`:
+
+| Property | Default | Description |
+|---|---|---|
+| `Mode` | `BlobContentMode.Buffered` | `Buffered`: the whole blob is downloaded into a seekable, pooled memory stream before the method returns (behaviour of the overload without options). `Streaming`: the Azure network stream is returned directly. It is not seekable, can be read only once and must be disposed by the caller. Interrupted reads from Azure are resumed by the Azure SDK. |
+
+Use `Buffered` for small files or when you need to seek in the content (e.g. parsing Excel or ZIP files).
+Use `Streaming` for large files that are passed on, e.g. as an API download. With `Buffered` the whole file is held in memory per request and the first byte is only available after the whole download from Azure.
+
 Example:
 ```csharp
 var file = await _service.GetBlobContentsAsync("file.txt", containerName);
-var azureStream = file.Content;
 
+await using var azureStream = file.Content;
 await using var outputStream = File.Create("file.txt");
-CopyStream(azureStream, outputStream);
+await azureStream.CopyToAsync(outputStream);
+```
+
+Example of an ASP.NET Core download endpoint with streaming:
+```csharp
+[HttpGet("{fileName}")]
+public async Task<IActionResult> Download(string fileName, CancellationToken cancellationToken) // bound to HttpContext.RequestAborted
+{
+    var blob = await _service.GetBlobContentsAsync(
+        fileName,
+        new BlobContentOptions { Mode = BlobContentMode.Streaming },
+        cancellationToken: cancellationToken);
+
+    // the stream is not seekable, so File() does not set the length itself; this lets the browser show progress
+    Response.ContentLength = blob.Size;
+
+    // File() disposes the stream after the response is written
+    return File(blob.Content, blob.ContentType, fileName);
+}
+```
+
+### Get blob url
+```csharp
+//Creates a read-only SAS url for the blob. If no container name is specified the default container is used.
+//The validity is configured with FileUrlExpires (default 1 day). Requires a connection string with account key.
+Task<string> GetBlobUrlAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false);
+
+//Same with additional options. null options (or default values) behave exactly like the overload above.
+Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false);
+```
+
+`BlobUrlOptions`:
+
+| Property | Default | Description |
+|---|---|---|
+| `DownloadFileName` | `null` | File name the browser uses when saving the download. Azure then responds with `Content-Disposition: attachment` and this name (non-ASCII names are supported). `null`/empty: no Content-Disposition, same url as the overload without options. |
+| `ExpiresIn` | `null` | How long the url stays valid, starting now. Must be greater than zero. `null`: `FileUrlExpires` from the configuration, or 1 day if not configured. |
+
+Example:
+```csharp
+var url = await _service.GetBlobUrlAsync(
+    "exports/4711.xlsx",
+    new BlobUrlOptions { DownloadFileName = "Export 2026-12.xlsx", ExpiresIn = TimeSpan.FromMinutes(5) });
 ```
 
 ### Delete blob
