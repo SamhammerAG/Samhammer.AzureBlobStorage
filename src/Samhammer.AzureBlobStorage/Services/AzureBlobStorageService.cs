@@ -131,12 +131,24 @@ namespace Samhammer.AzureBlobStorage.Services
             return result.Value.Content;
         }
 
-        public async Task<string> GetBlobUrlAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false)
+        public Task<string> GetBlobUrlAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false)
         {
+            return GetBlobUrlAsync(blobName, new BlobUrlOptions(), containerName, ignoreNonExistentContainer);
+        }
+
+        public async Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false)
+        {
+            options ??= new BlobUrlOptions();
+
+            if (options.ExpiresIn <= TimeSpan.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(options), options.ExpiresIn, $"{nameof(BlobUrlOptions.ExpiresIn)} must be greater than zero");
+            }
+
             var containerClient = await GetContainerClient(containerName, ignoreNonExistentContainer);
             var blobClient = await GetBlobClient(containerClient, blobName, ignoreNonExistentContainer);
 
-            var uri = CreateServiceSasBlob(blobClient);
+            var uri = CreateServiceSasBlob(blobClient, options);
 
             return uri.AbsoluteUri;
         }
@@ -154,7 +166,7 @@ namespace Samhammer.AzureBlobStorage.Services
             await blobClient.UploadAsync(content, options);
         }
 
-        private Uri CreateServiceSasBlob(BlobClient blobClient)
+        private Uri CreateServiceSasBlob(BlobClient blobClient, BlobUrlOptions options)
         {
             if (!blobClient.CanGenerateSasUri)
             {
@@ -168,11 +180,15 @@ namespace Samhammer.AzureBlobStorage.Services
                 Resource = "b",
             };
 
-            sasBuilder.ExpiresOn = _blobStorageOptions.Value.FileUrlExpires.HasValue
-                ? DateTimeOffset.UtcNow.Add(_blobStorageOptions.Value.FileUrlExpires.Value)
-                : DateTimeOffset.UtcNow.AddDays(1);
+            var expiresIn = options.ExpiresIn ?? _blobStorageOptions.Value.FileUrlExpires ?? TimeSpan.FromDays(1);
+            sasBuilder.ExpiresOn = DateTimeOffset.UtcNow.Add(expiresIn);
 
-            sasBuilder.SetPermissions(BlobContainerSasPermissions.Read);
+            if (!string.IsNullOrWhiteSpace(options.DownloadFileName))
+            {
+                sasBuilder.ContentDisposition = ContentDispositionHelper.CreateAttachment(options.DownloadFileName);
+            }
+
+            sasBuilder.SetPermissions(BlobSasPermissions.Read);
 
             Uri sasUri = blobClient.GenerateSasUri(sasBuilder);
 
@@ -275,6 +291,16 @@ namespace Samhammer.AzureBlobStorage.Services
         public Task<BlobContract> GetBlobContentsAsync(string blobName, BlobContentOptions options, string containerName = null, bool ignoreNonExistentContainer = false, CancellationToken cancellationToken = default);
 
         public Task<string> GetBlobUrlAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false);
+
+        /// <summary>
+        /// Creates a read-only SAS url for the blob. If no container name is specified the default container is used.
+        /// </summary>
+        /// <param name="blobName">Name (path) of the blob.</param>
+        /// <param name="options">Additional options (download file name, expiry). null or default values behave like the overload without options.</param>
+        /// <param name="containerName">Container name or null for the default container.</param>
+        /// <param name="ignoreNonExistentContainer">Skips the existence checks of container and blob.</param>
+        /// <returns>The SAS url.</returns>
+        public Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false);
 
         public Task UploadBlobAsync(string blobName, string contentType, Stream content, string containerName = null, string folderName = null, IDictionary<string, string> tags = null);
 
