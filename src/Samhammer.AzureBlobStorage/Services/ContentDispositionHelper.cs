@@ -9,6 +9,8 @@ namespace Samhammer.AzureBlobStorage.Services
         /// <summary>
         /// Creates an attachment Content-Disposition value with an ASCII fallback file name and an RFC 5987 encoded (UTF-8) file name.
         /// </summary>
+        /// <param name="fileName">The file name the browser should use.</param>
+        /// <returns>The Content-Disposition header value.</returns>
         public static string CreateAttachment(string fileName)
         {
             var sanitized = RemoveControlCharacters(fileName);
