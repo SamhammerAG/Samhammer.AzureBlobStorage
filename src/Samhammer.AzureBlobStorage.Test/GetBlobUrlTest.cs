@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using Azure.Storage;
@@ -90,6 +91,18 @@ namespace Samhammer.AzureBlobStorage.Test
             var url = await service.GetBlobUrlAsync(BlobName, new BlobUrlOptions { DownloadFileName = "Übersicht.xlsx" }, ContainerName, true);
 
             ParseQuery(url)["rscd"].Should().Be("attachment; filename=\"_bersicht.xlsx\"; filename*=UTF-8''%C3%9Cbersicht.xlsx");
+        }
+
+        [Fact]
+        public async Task CancelledToken_CancelsExistenceCheck()
+        {
+            var service = CreateService();
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+
+            Func<Task> act = () => service.GetBlobUrlAsync(BlobName, new BlobUrlOptions(), ContainerName, cancellationToken: cts.Token);
+
+            await act.Should().ThrowAsync<OperationCanceledException>();
         }
 
         private static AzureBlobStorageService<IAzureBlobStorageClientFactory> CreateService(TimeSpan? fileUrlExpires = null)

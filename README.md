@@ -147,7 +147,8 @@ public async Task<IActionResult> Download(string fileName, CancellationToken can
 Task<string> GetBlobUrlAsync(string blobName, string containerName = null, bool ignoreNonExistentContainer = false);
 
 //Same with additional options. null options (or default values) behave exactly like the overload above.
-Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false);
+//The cancellationToken cancels the existence checks of container and blob; the SAS itself is created locally.
+Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false, CancellationToken cancellationToken = default);
 ```
 
 `BlobUrlOptions`:

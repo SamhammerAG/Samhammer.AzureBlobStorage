@@ -136,7 +136,7 @@ namespace Samhammer.AzureBlobStorage.Services
             return GetBlobUrlAsync(blobName, new BlobUrlOptions(), containerName, ignoreNonExistentContainer);
         }
 
-        public async Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false)
+        public async Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false, CancellationToken cancellationToken = default)
         {
             options ??= new BlobUrlOptions();
 
@@ -145,8 +145,8 @@ namespace Samhammer.AzureBlobStorage.Services
                 throw new ArgumentOutOfRangeException(nameof(options), options.ExpiresIn, $"{nameof(BlobUrlOptions.ExpiresIn)} must be greater than zero");
             }
 
-            var containerClient = await GetContainerClient(containerName, ignoreNonExistentContainer);
-            var blobClient = await GetBlobClient(containerClient, blobName, ignoreNonExistentContainer);
+            var containerClient = await GetContainerClientInternal(containerName, ignoreNonExistentContainer, cancellationToken);
+            var blobClient = await GetBlobClient(containerClient, blobName, ignoreNonExistentContainer, cancellationToken);
 
             var uri = CreateServiceSasBlob(blobClient, options);
 
@@ -299,8 +299,9 @@ namespace Samhammer.AzureBlobStorage.Services
         /// <param name="options">Additional options (download file name, expiry). null or default values behave like the overload without options.</param>
         /// <param name="containerName">Container name or null for the default container.</param>
         /// <param name="ignoreNonExistentContainer">Skips the existence checks of container and blob.</param>
+        /// <param name="cancellationToken">Cancels the Azure requests (existence checks). The SAS itself is created locally.</param>
         /// <returns>The SAS url.</returns>
-        public Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false);
+        public Task<string> GetBlobUrlAsync(string blobName, BlobUrlOptions options, string containerName = null, bool ignoreNonExistentContainer = false, CancellationToken cancellationToken = default);
 
         public Task UploadBlobAsync(string blobName, string contentType, Stream content, string containerName = null, string folderName = null, IDictionary<string, string> tags = null);
 
