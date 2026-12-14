@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Azure.Storage.Blobs;
@@ -37,7 +38,7 @@ namespace Samhammer.AzureBlobStorage.Test
             var clientFactory = Substitute.For<IAzureBlobStorageClientFactory>();
             clientFactory.GetDefaultContainerName().Returns(DefaultContainerName);
             clientFactory.GetClient().Returns(new BlobServiceClient(ConnectionString));
-            var options = Substitute.For<IOptions<AzureBlobStorageOptions>>();
+            var options = Microsoft.Extensions.Options.Options.Create(new AzureBlobStorageOptions());
 
             var streamManagerOptions = new StreamManagerOptions();
             var iOptionsStreamManager = Microsoft.Extensions.Options.Options.Create(streamManagerOptions);
@@ -106,6 +107,32 @@ namespace Samhammer.AzureBlobStorage.Test
                 file.Should().NotBeNull();
                 file.Should().BeEquivalentTo(GetBlobContract(testFileName), _comparisonOptions);
 
+                var expectedBytes = await File.ReadAllBytesAsync(testFileName);
+                await using (file.Content)
+                {
+                    (await ReadAllAsync(file.Content)).Should().Equal(expectedBytes);
+                }
+
+                // Load individual file as stream and verify infos and content
+                var streamedFile = await _service.GetBlobContentsAsync(testFileName, new BlobContentOptions { Mode = BlobContentMode.Streaming }, containerName);
+
+                streamedFile.Should().BeEquivalentTo(GetBlobContract(testFileName), _comparisonOptions);
+                await using (streamedFile.Content)
+                {
+                    streamedFile.Content.CanSeek.Should().BeFalse();
+                    (await ReadAllAsync(streamedFile.Content)).Should().Equal(expectedBytes);
+                }
+
+                // Create SAS url with download file name and verify the response header
+                var url = await _service.GetBlobUrlAsync(testFileName, new BlobUrlOptions { DownloadFileName = "Übersicht.txt", ExpiresIn = TimeSpan.FromMinutes(5) }, containerName);
+                using (var httpClient = new HttpClient())
+                using (var response = await httpClient.GetAsync(url))
+                {
+                    response.EnsureSuccessStatusCode();
+                    response.Content.Headers.ContentDisposition.DispositionType.Should().Be("attachment");
+                    response.Content.Headers.ContentDisposition.FileNameStar.Should().Be("Übersicht.txt");
+                }
+
                 // Delete blob and verify it's gone
                 await _service.DeleteBlobAsync(testFileName, containerName);
                 var filesAfterDeletion = await _service.ListBlobsInContainerAsync(containerName).ToListAsync();
@@ -146,6 +173,13 @@ namespace Samhammer.AzureBlobStorage.Test
 
                 containersAfterDeletion.Should().NotContain(i => i.Name == expectedContainerName);
             }
+        }
+
+        private static async Task<byte[]> ReadAllAsync(Stream stream)
+        {
+            await using var target = new MemoryStream();
+            await stream.CopyToAsync(target);
+            return target.ToArray();
         }
 
         private BlobInfoContract GetBlobContract(string testFileName)
